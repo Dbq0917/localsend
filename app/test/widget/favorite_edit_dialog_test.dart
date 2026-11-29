@@ -72,7 +72,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.byType(FavoriteEditDialog), findsNothing);
-      verify(persistence.setFavorites([_favorite.copyWith(port: port)])).called(1);
+      verify(persistence.setFavorites([_favorite.copyWith(port: port, customPort: true)])).called(1);
       await openEditor(tester);
       expect(error, findsNothing);
     }

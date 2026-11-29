@@ -98,9 +98,19 @@ class RegisterDeviceAction extends AsyncReduxAction<NearbyDevicesService, Nearby
     assert(device.ip?.isNotEmpty ?? false, 'IP must not be empty');
 
     final favoriteDevice = notifier._favoriteService.state.firstWhereOrNull((e) => e.fingerprint == device.fingerprint);
-    if (favoriteDevice != null && !favoriteDevice.customAlias) {
-      // Update existing favorite with new alias
-      await external(notifier._favoriteService).dispatchAsync(UpdateFavoriteAction(favoriteDevice.copyWith(alias: device.alias)));
+    if (favoriteDevice != null) {
+      // Keep the favorite in sync with what discovery confirmed for this
+      // fingerprint, except what the user fixed by hand.
+      final updated = favoriteDevice.copyWith(
+        alias: favoriteDevice.customAlias ? null : device.alias,
+        ip: favoriteDevice.customIp ? null : device.ip,
+        port: favoriteDevice.customPort ? null : device.port,
+      );
+      if (updated != favoriteDevice) {
+        await external(notifier._favoriteService).dispatchAsync(UpdateFavoriteAction(updated));
+      } else {
+        await Future.microtask(() {});
+      }
     } else {
       await Future.microtask(() {});
     }

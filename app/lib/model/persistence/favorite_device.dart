@@ -18,6 +18,15 @@ class FavoriteDevice with FavoriteDeviceMappable {
   /// should be updated when the original device alias changes.
   final bool customAlias;
 
+  /// If true, the address was set by the user (e.g. a mapped address).
+  /// If false, the address is the last one the device was discovered at
+  /// and is refreshed when the device is discovered elsewhere.
+  final bool customIp;
+
+  /// If true, the port was set by the user (e.g. a fixed port mapping).
+  /// If false, the port follows the one the device is discovered on.
+  final bool customPort;
+
   const FavoriteDevice({
     required this.id,
     required this.fingerprint,
@@ -25,6 +34,8 @@ class FavoriteDevice with FavoriteDeviceMappable {
     required this.port,
     required this.alias,
     this.customAlias = false,
+    this.customIp = false,
+    this.customPort = false,
   });
 
   factory FavoriteDevice.fromValues({
@@ -32,6 +43,8 @@ class FavoriteDevice with FavoriteDeviceMappable {
     required String ip,
     required int port,
     required String alias,
+    bool customIp = false,
+    bool customPort = false,
   }) {
     return FavoriteDevice(
       id: _uuid.v1(),
@@ -40,6 +53,8 @@ class FavoriteDevice with FavoriteDeviceMappable {
       port: port,
       alias: alias,
       customAlias: false,
+      customIp: customIp,
+      customPort: customPort,
     );
   }
 

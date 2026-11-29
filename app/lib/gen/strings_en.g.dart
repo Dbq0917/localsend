@@ -1582,6 +1582,9 @@ class Translations$dialogs$favoriteDialog$en {
 
   /// en: 'Add'
   String get addFavorite => 'Add';
+
+  /// en: 'Another device answered on this address, not the saved one. The device may have changed its IP address.'
+  String get fingerprintMismatch => 'Another device answered on this address, not the saved one. The device may have changed its IP address.';
 }
 
 // Path: dialogs.favoriteDeleteDialog

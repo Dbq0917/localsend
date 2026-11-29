@@ -1,3 +1,5 @@
+import 'package:localsend_app/model/persistence/favorite_device.dart';
+import 'package:localsend_app/provider/favorites_provider.dart';
 import 'package:localsend_app/provider/logging/discovery_logs_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/persistence_provider.dart';
@@ -14,10 +16,10 @@ class _SyncState extends Fake implements SyncState {}
 
 void main() {
   /// A container whose discovery emits the given [events] and then ends.
-  RefenaContainer createContainer(List<DiscoveryEvent> events) {
+  RefenaContainer createContainer(List<DiscoveryEvent> events, {MockPersistenceService? persistence}) {
     return RefenaContainer(
       overrides: [
-        persistenceProvider.overrideWithValue(MockPersistenceService()),
+        persistenceProvider.overrideWithValue(persistence ?? MockPersistenceService()),
         parentIsolateProvider.overrideWithReducer(
           notifier: (_) => IsolateController(initialState: ParentIsolateState.initial(_SyncState())),
           reducer: {
@@ -73,24 +75,91 @@ void main() {
 
     expect(ref.read(nearbyDevicesProvider).devices, {'111': device});
   });
+
+  test('Should sync the favorite with the confirmed device', () async {
+    const favorite = FavoriteDevice(
+      id: '1',
+      fingerprint: '111',
+      ip: '192.168.1.50',
+      port: 53317,
+      alias: 'Old alias',
+    );
+    final persistence = MockPersistenceService();
+    when(persistence.getFavorites()).thenReturn([favorite]);
+    when(persistence.setFavorites(any)).thenAnswer((_) async {});
+    final device = _createDevice(fingerprint: '111', alias: 'New alias', ip: '192.168.1.60', port: 53318);
+    final ref = createContainer([DiscoveryDeviceEvent(device: device)], persistence: persistence);
+
+    await ref.redux(nearbyDevicesProvider).dispatchAsync(StartDiscoveryListener());
+
+    final updated = favorite.copyWith(alias: 'New alias', ip: '192.168.1.60', port: 53318);
+    expect(ref.read(favoritesProvider), [updated]);
+    verify(persistence.setFavorites([updated]));
+  });
+
+  test('Should keep the user-fixed favorite address, port and alias', () async {
+    const favorite = FavoriteDevice(
+      id: '1',
+      fingerprint: '111',
+      ip: '192.168.1.50',
+      port: 53317,
+      alias: 'My TV',
+      customAlias: true,
+      customIp: true,
+      customPort: true,
+    );
+    final persistence = MockPersistenceService();
+    when(persistence.getFavorites()).thenReturn([favorite]);
+    final device = _createDevice(fingerprint: '111', alias: 'New alias', ip: '192.168.1.60', port: 53318);
+    final ref = createContainer([DiscoveryDeviceEvent(device: device)], persistence: persistence);
+
+    await ref.redux(nearbyDevicesProvider).dispatchAsync(StartDiscoveryListener());
+
+    expect(ref.read(favoritesProvider), [favorite]);
+    verifyNever(persistence.setFavorites(any));
+  });
+
+  test('Should only sync the favorite parts the user did not fix', () async {
+    const favorite = FavoriteDevice(
+      id: '1',
+      fingerprint: '111',
+      ip: '192.168.1.50',
+      port: 53317,
+      alias: 'Old alias',
+      customPort: true,
+    );
+    final persistence = MockPersistenceService();
+    when(persistence.getFavorites()).thenReturn([favorite]);
+    when(persistence.setFavorites(any)).thenAnswer((_) async {});
+    final device = _createDevice(fingerprint: '111', alias: 'New alias', ip: '192.168.1.60', port: 53318);
+    final ref = createContainer([DiscoveryDeviceEvent(device: device)], persistence: persistence);
+
+    await ref.redux(nearbyDevicesProvider).dispatchAsync(StartDiscoveryListener());
+
+    final updated = favorite.copyWith(alias: 'New alias', ip: '192.168.1.60');
+    expect(ref.read(favoritesProvider), [updated]);
+    verify(persistence.setFavorites([updated]));
+  });
 }
 
 Device _createDevice({
   required String fingerprint,
   String alias = 'Nice Banana',
+  String ip = '192.168.1.2',
+  int port = 53317,
   ChannelOutbound outbound = ChannelOutbound.reachable,
 }) {
   return Device(
     signalingId: null,
-    ip: '192.168.1.2',
+    ip: ip,
     version: '2.1',
-    port: 53317,
+    port: port,
     https: true,
     fingerprint: fingerprint,
     alias: alias,
     deviceModel: 'Pixel',
     deviceType: DeviceType.mobile,
     download: false,
-    channels: [HttpChannel(host: '192.168.1.2', port: 53317, https: true, outbound: outbound)],
+    channels: [HttpChannel(host: ip, port: port, https: true, outbound: outbound)],
   );
 }

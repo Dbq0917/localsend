@@ -453,7 +453,8 @@
     "favoriteDialog": {
       "title": "Favorites",
       "noFavorites": "No favorite devices yet.",
-      "addFavorite": "Add"
+      "addFavorite": "Add",
+      "fingerprintMismatch": "Another device answered on this address, not the saved one. The device may have changed its IP address."
     },
     "favoriteDeleteDialog": {
       "title": "Delete from favorites",

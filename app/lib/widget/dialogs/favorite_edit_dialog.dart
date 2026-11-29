@@ -180,6 +180,8 @@ class _FavoriteEditDialogState extends State<FavoriteEditDialog> with Refena {
                               port: port,
                               alias: trimmedNewAlias,
                               customAlias: existingFavorite.customAlias || trimmedNewAlias != existingFavorite.alias,
+                              customIp: existingFavorite.customIp || _ipController.text != existingFavorite.ip,
+                              customPort: existingFavorite.customPort || port != existingFavorite.port,
                             ),
                           ),
                         );
@@ -217,6 +219,8 @@ class _FavoriteEditDialogState extends State<FavoriteEditDialog> with Refena {
                                 ip: _ipController.text,
                                 port: port,
                                 alias: name.isEmpty ? response.body.alias : name,
+                                customIp: _ipController.text != (widget.prefilledDevice?.ip ?? ''),
+                                customPort: port != (widget.prefilledDevice?.port ?? ref.read(settingsProvider).port),
                               ),
                             ),
                           );

@@ -17,3 +17,16 @@ extension FavoriteDevicesExt on Iterable<FavoriteDevice> {
     return findDevice(device) != null;
   }
 }
+
+extension FavoriteDeviceAddressExt on FavoriteDevice {
+  /// The address to dial for this favorite: the current address of the
+  /// [discovered] device with the same fingerprint, except what the user
+  /// fixed by hand. Falls back to the stored address when the device was
+  /// not discovered.
+  (String ip, int port) resolveAddress(Device? discovered) {
+    return (
+      customIp ? ip : discovered?.ip ?? ip,
+      customPort ? port : discovered?.port ?? port,
+    );
+  }
+}

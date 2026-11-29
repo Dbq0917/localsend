@@ -5,7 +5,9 @@ import 'package:localsend_app/model/persistence/favorite_device.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/favorites_provider.dart';
 import 'package:localsend_app/provider/http_provider.dart';
+import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/util/favorites.dart';
 import 'package:localsend_app/widget/dialogs/error_dialog.dart';
 import 'package:localsend_app/widget/dialogs/favorite_edit_dialog.dart';
 import 'package:localsend_isolates/rust/api/model.dart';
@@ -40,19 +42,36 @@ class _FavoritesDialogState extends State<FavoritesDialog> with Refena {
 
     final https = ref.read(settingsProvider).https;
 
+    // Resolve the address at connect time: discovery tracks the current
+    // address of this fingerprint, the stored one may be stale.
+    final discovered = ref.read(nearbyDevicesProvider).devices[favorite.fingerprint];
+    final (ip, port) = favorite.resolveAddress(discovered);
+
     try {
       final payload = ref.read(deviceFullInfoProvider).toRegisterDto();
+
+      // Pin the favorite's fingerprint, so over TLS another device answering
+      // on this address fails the handshake instead of receiving the request.
       final response = await ref
           .read(httpProvider)
-          .discovery
+          .pinnedTo(favorite.fingerprint)
           .register(
             protocol: https ? ProtocolType.https : ProtocolType.http,
-            ip: favorite.ip,
-            port: favorite.port,
+            ip: ip,
+            port: port,
             payload: payload,
           );
 
-      final device = response.body.toDevice(favorite.ip, favorite.port, https);
+      // Over plain HTTP no certificate pins the peer, so check who answered.
+      if (response.body.token != favorite.fingerprint) {
+        setState(() {
+          _fetching = false;
+          _error = t.dialogs.favoriteDialog.fingerprintMismatch;
+        });
+        return;
+      }
+
+      final device = response.body.toDevice(ip, port, https);
 
       if (mounted) {
         context.pop(device);
