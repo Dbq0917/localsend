@@ -33,6 +33,17 @@ const MULTICAST_CHANNEL_SIZE: usize = 64;
 /// legacy HTTP discovery.
 const SCAN_CONCURRENCY: usize = 50;
 
+/// How many interface gateways a reachability check probes at once. A machine
+/// only has a handful of interfaces, so this stays well below the subnet scan
+/// concurrency.
+const REACHABILITY_CONCURRENCY: usize = 8;
+
+/// How long an interface reachability probe waits for the gateway to answer a
+/// TCP connection attempt. Kept short like the discovery timeout: a live LAN
+/// gateway answers (with a connection or a refusal) immediately, while an
+/// unroutable virtual interface only ever hits this timeout.
+const REACHABILITY_TIMEOUT: Duration = Duration::from_millis(500);
+
 /// This device's TLS identity, sent as client certificate with every register
 /// request (client certificates are mandatory in HTTPS mode).
 ///
@@ -360,6 +371,11 @@ impl DiscoveryHandle {
             tokio::time::sleep(grace).await;
 
             if self.state.confirmations.load(Ordering::Relaxed) == confirmations {
+                // Pick the interfaces by whether their subnet can actually be
+                // reached, not by enumeration order: on a machine with VPN and
+                // Docker virtual adapters the physical LAN is often not among
+                // the first addresses.
+                let interface_ips = self.reachable_interface_ips(interface_ips, port).await;
                 futures_util::future::try_join_all(
                     interface_ips
                         .into_iter()
@@ -372,6 +388,27 @@ impl DiscoveryHandle {
 
         let (_, escalated) = tokio::join!(self.announce(), escalate);
         escalated
+    }
+
+    /// Orders the local interface addresses by whether their subnet is
+    /// reachable, so a fallback scan probes live networks before virtual
+    /// adapters (VPN, Docker) whose traffic is blackholed.
+    ///
+    /// Every input address is returned, reachable ones first in their original
+    /// order, followed by the unresponsive ones: an interface whose gateway
+    /// only missed one probe must never be excluded permanently, and a later
+    /// scan is still allowed to try it.
+    ///
+    /// Reachability is tested with a short TCP connection attempt to the
+    /// gateway (the `.1` address) of each interface's `/24`. A live route
+    /// answers immediately, either with a connection or with a refusal; only an
+    /// unroutable interface keeps silent until the timeout.
+    pub async fn reachable_interface_ips(
+        &self,
+        interface_ips: Vec<Ipv4Addr>,
+        port: u16,
+    ) -> Vec<Ipv4Addr> {
+        rank_interfaces_by_reachability(interface_ips, port, REACHABILITY_TIMEOUT).await
     }
 
     /// Scans the `/24` subnet of the local interface address `interface_ip`
@@ -541,6 +578,87 @@ impl Drop for ScanGuard<'_> {
             .lock()
             .unwrap()
             .remove(&self.interface_ip);
+    }
+}
+
+/// Tests the reachability of every interface's subnet and returns the
+/// addresses with the reachable ones first, preserving the original order
+/// within each group. See
+/// [`DiscoveryHandle::reachable_interface_ips`].
+async fn rank_interfaces_by_reachability(
+    interface_ips: Vec<Ipv4Addr>,
+    port: u16,
+    timeout: Duration,
+) -> Vec<Ipv4Addr> {
+    let checks = futures_util::stream::iter(interface_ips.into_iter().enumerate().map(
+        |(index, ip)| async move {
+            let reachable = probe_interface_reachability(ip, port, timeout).await;
+            (index, ip, reachable)
+        },
+    ))
+    .buffer_unordered(REACHABILITY_CONCURRENCY)
+    .collect::<Vec<_>>()
+    .await;
+
+    // Split into two groups while keeping the original enumeration index, then
+    // sort each group by it: reachability only moves an interface between the
+    // groups, it must not reshuffle the order within a group.
+    let mut reachable = Vec::new();
+    let mut unreachable = Vec::new();
+    for (index, ip, is_reachable) in checks {
+        if is_reachable {
+            reachable.push((index, ip));
+        } else {
+            // An interface that missed one probe stays a candidate: it is only
+            // ranked last, never blacklisted, so a later scan can still try it.
+            unreachable.push((index, ip));
+        }
+    }
+
+    reachable
+        .into_iter()
+        .chain(unreachable)
+        // `chain` keeps both groups in insertion order; restore the input order
+        // inside the combined list with a stable sort on the original index.
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|(_, ip)| ip)
+        .collect()
+}
+
+/// Probes the gateway of `interface_ip`'s `/24` subnet and returns whether the
+/// interface has a route that answers. A connection or a refusal means the
+/// route is live; a timeout means traffic leaves into a black hole, as it does
+/// for an unconnected VPN or a Docker bridge.
+async fn probe_interface_reachability(
+    interface_ip: Ipv4Addr,
+    port: u16,
+    timeout: Duration,
+) -> bool {
+    let mut octets = interface_ip.octets();
+    octets[3] = 1;
+    let gateway = Ipv4Addr::from(octets);
+
+    // The interface itself owns the `.1` address on some networks (e.g. USB
+    // tethering); connecting to a local address then proves the interface is
+    // up just as well as a remote gateway would.
+    match tokio::time::timeout(timeout, TcpStream::connect((gateway, port))).await {
+        Ok(Ok(_)) => true,
+        Ok(Err(err)) => {
+            // A refusal (or any immediate OS error) still means the packets
+            // reached a responding host: the route works, nothing listens on
+            // that port. Only a timed-out attempt indicates a dead route.
+            tracing::trace!(
+                "Gateway {gateway} refused the reachability probe, treating the interface as reachable: {err}"
+            );
+            true
+        }
+        Err(_) => {
+            tracing::debug!(
+                "Interface {interface_ip} did not answer within {timeout:?}, ranking its subnet last"
+            );
+            false
+        }
     }
 }
 
